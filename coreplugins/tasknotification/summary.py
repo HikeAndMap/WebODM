@@ -137,13 +137,12 @@ def _header(project, task_name, photos, node):
     return ["Project: %s" % project, "Task: %s%s" % (task_name, " (%s)" % ", ".join(extra) if extra else "")]
 
 
-def step_mail(app_name, project, task_name, photos, node, finished, started, starts, estimate, console_lines):
+def step_mail(app_name, project, task_name, photos, node, finished, started, starts, estimate, console_lines, options=None):
     """(subject, body) for the step `finished`, which ended when `started` began."""
     est = estimate or {}
-    count = est.get('count')
-    # numbered among the steps that ran (a restart from a later stage, or detections reused, run fewer)
-    seen = [k for k in _ORDER if k in starts]
-    number = seen.index(finished) + 1 if finished in seen else None
+    # numbered as on the Diagnostic page: among the steps of this run, from the first one seen (2026-12-01: the mails
+    # counted only the steps that printed their marker, so a restarted run's "step 11" was the Diagnostic page's step 18)
+    number, count = step_times.step_number(starts, finished, options)
     took = None
     if starts.get(finished) is not None and starts.get(started) is not None:
         took = starts[started] - starts[finished]

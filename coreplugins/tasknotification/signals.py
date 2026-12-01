@@ -1,19 +1,36 @@
 import logging
-import threading
 
 from django.dispatch import receiver
 from app.plugins.signals import task_completed, task_failed, task_removing, task_step_started
 from app.plugins.functions import get_current_plugin
 from app.classes import step_times
-from . import email as notification
 from . import config
 from . import summary
+from . import sending
+from . import maillog
 from app.models import Task, Setting
 
 logger = logging.getLogger('app.logger')
 
 # HikeAndMap: the mails carry a short summary (step times, memory, the summary lines of our ODX), not the console - the
 # console of a large task runs to tens of thousands of lines. A mail after every step is optional (notify_each_step).
+# Every mail goes through sending.queue: written to the mail log on the Task Notification page and sent by a WebODM job of
+# its own, tried again after a failure (2026-12-01). An error while writing a mail is logged there too - Django's
+# send_robust would swallow it without a trace.
+
+
+def _failed_to_write(task_id, kind, e):
+    """A mail that could not even be written: in the mail log as failed, with the reason."""
+    logger.exception("TaskNotification: cannot write the {} mail of task {}".format(kind, task_id))
+    try:
+        try:
+            name = Task.objects.get(id=task_id).name
+        except Exception:
+            name = str(task_id)
+        maillog.add(name, kind, "(the mail could not be written)", status='failed',
+                    error="%s: %s" % (e.__class__.__name__, str(e)))
+    except Exception:
+        pass
 
 
 def _details(task):
@@ -47,7 +64,7 @@ def _run_mail(task_id, outcome, config_data):
             failed_step = None
     subject, body = summary.run_mail(_app_name(config_data), task.project.name, task.name or str(task), task.images_count, node,
                                      outcome, seconds, starts, lines, error=task.last_error, failed_step=failed_step)
-    notification.send(subject, body, config_data)
+    sending.queue(task.name or str(task), outcome.lower(), subject, body)
 
 
 @receiver(task_completed)
@@ -57,7 +74,10 @@ def handle_task_completed(sender, task_id, **kwargs):
     logger.info("TaskNotification: Task Completed")
     config_data = config.load()
     if config_data.get("notify_task_completed") == True:
-        _run_mail(task_id, 'Completed', config_data)
+        try:
+            _run_mail(task_id, 'Completed', config_data)
+        except Exception as e:
+            _failed_to_write(task_id, 'completed', e)
 
 
 @receiver(task_removing)
@@ -67,7 +87,10 @@ def handle_task_removed(sender, task_id, **kwargs):
     logger.info("TaskNotification: Task Removed")
     config_data = config.load()
     if config_data.get("notify_task_removed") == True:
-        _run_mail(task_id, 'Removed', config_data)
+        try:
+            _run_mail(task_id, 'Removed', config_data)
+        except Exception as e:
+            _failed_to_write(task_id, 'removed', e)
 
 
 @receiver(task_failed)
@@ -77,7 +100,10 @@ def handle_task_failed(sender, task_id, **kwargs):
     logger.info("TaskNotification: Task Failed")
     config_data = config.load()
     if config_data.get("notify_task_failed") == True:
-        _run_mail(task_id, 'Failed', config_data)
+        try:
+            _run_mail(task_id, 'Failed', config_data)
+        except Exception as e:
+            _failed_to_write(task_id, 'failed', e)
 
 
 @receiver(task_step_started)
@@ -89,20 +115,17 @@ def handle_task_step_started(sender, task_id, step, previous_step, **kwargs):
     if config_data.get("notify_each_step") != True or not previous_step:
         return
 
-    task = Task.objects.get(id=task_id)
-    node, lines, starts, _ = _details(task)
     try:
-        estimate = step_times.for_task(task)
-    except Exception:
-        estimate = None
-    subject, body = summary.step_mail(_app_name(config_data), task.project.name, task.name or str(task), task.images_count, node,
-                                      previous_step, step, starts, estimate, lines)
-
-    # sent beside the task's processing, so that a slow or unreachable mail server never holds the run up
-    def send():
+        task = Task.objects.get(id=task_id)
+        node, lines, starts, _ = _details(task)
         try:
-            notification.send(subject, body, config_data)
-        except Exception as e:
-            logger.warning("TaskNotification: cannot send the mail about step {} of {}: {}".format(previous_step, task_id, str(e)))
-
-    threading.Thread(target=send, name='tasknotification-step', daemon=True).start()
+            estimate = step_times.for_task(task)
+        except Exception:
+            estimate = None
+        subject, body = summary.step_mail(_app_name(config_data), task.project.name, task.name or str(task), task.images_count, node,
+                                          previous_step, step, starts, estimate, lines, options=task.options)
+    except Exception as e:
+        _failed_to_write(task_id, 'step', e)
+        return
+    # sent by a job of its own, so that a slow or unreachable mail server never holds the run up
+    sending.queue(task.name or str(task), 'step', subject, body)

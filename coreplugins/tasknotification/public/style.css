@@ -9,3 +9,12 @@
   margin: 0;
   padding: 0;
 }
+
+/* HikeAndMap: the mail log */
+.tn-mail-log td { vertical-align: top; }
+.tn-mail-log .tn-details { font-size: 90%; color: #666; max-width: 420px; word-break: break-word; }
+.tn-status { font-weight: bold; }
+.tn-sent { color: #2e7d32; }
+.tn-queued { color: #777; }
+.tn-retrying { color: #e65100; }
+.tn-failed { color: #c62828; }

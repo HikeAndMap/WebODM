@@ -127,6 +127,28 @@ def _option(options, name):
     return None
 
 
+def run_steps(starts, options=None):
+    """The steps of this run, in order: from the first one seen (the steps before it did not run: a restart from a later
+    stage), without the ones the task options switch off. The Diagnostic page and the step mails number them the same way."""
+    seen = [k for k, *_ in STEPS if k in starts]
+    if not seen:
+        return []
+    skip = set()
+    if _option(options, 'orthophoto-keep-vehicles') in (True, 'true', 'True'):
+        skip.add('vehicles')
+    if _option(options, 'orthophoto-keep-wires') in (True, 'true', 'True'):
+        skip.add('wires')
+    first = _INDEX[seen[0]]
+    return [s for i, s in enumerate(STEPS) if i >= first and s[0] not in skip]
+
+
+def step_number(starts, step, options=None):
+    """(number, count) of a step among the steps of this run, as on the Diagnostic page; (None, count) when it is not one."""
+    steps = run_steps(starts, options)
+    keys = [s[0] for s in steps]
+    return (keys.index(step) + 1 if step in keys else None), len(steps)
+
+
 def estimate(starts, elapsed, photos, options=None):
     """
     starts: {step key: seconds since the start of the run at which it began}; elapsed: seconds now; photos: number of
@@ -136,14 +158,7 @@ def estimate(starts, elapsed, photos, options=None):
     seen = [k for k, *_ in STEPS if k in starts]
     if not seen or elapsed is None:
         return None
-    skip = set()
-    if _option(options, 'orthophoto-keep-vehicles') in (True, 'true', 'True'):
-        skip.add('vehicles')
-    if _option(options, 'orthophoto-keep-wires') in (True, 'true', 'True'):
-        skip.add('wires')
-    # steps before the first one seen did not run in this run (a restart from a later stage)
-    first = _INDEX[seen[0]]
-    steps = [s for i, s in enumerate(STEPS) if i >= first and s[0] not in skip]
+    steps = run_steps(starts, options)
     current = max(seen, key=lambda k: _INDEX[k])
     ci = next(i for i, s in enumerate(steps) if s[0] == current)
     photos = max(0, int(photos or 0))

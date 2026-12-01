@@ -8,6 +8,7 @@ from django import forms
 from smtplib import SMTPAuthenticationError, SMTPConnectError, SMTPDataError
 from . import email
 from . import config
+from . import maillog
 
 class ConfigurationForm(forms.Form):
     notification_app_name = forms.CharField(
@@ -79,25 +80,51 @@ class ConfigurationForm(forms.Form):
         return cleaned
 
     def test_settings(self, request):
+        subject = f'{self.cleaned_data["notification_app_name"]} - Testing Notification'
         try:
             mode = "SSL" if self.cleaned_data.get('smtp_use_ssl') else ("TLS" if self.cleaned_data.get('smtp_use_tls') else "no encryption")
-            email.send(f'{self.cleaned_data["notification_app_name"]} - Testing Notification',
+            email.send(subject,
                        f'Hi, just testing if notification is working.\n\nSent through {self.cleaned_data.get("smtp_server")} '
                        f'port {self.cleaned_data.get("smtp_port")} ({mode}).',
                        self.cleaned_data)
+            _log_test(subject, None)
             messages.success(request, f"Email sent successfully, check your inbox at {self.cleaned_data.get('smtp_to_address')}")
         except SMTPAuthenticationError as e:
+            _log_test(subject, e)
             messages.error(request, 'Invalid SMTP username or password')
         except SMTPConnectError as e:
+            _log_test(subject, e)
             messages.error(request, 'Could not connect to the SMTP server')
         except SMTPDataError as e:
+            _log_test(subject, e)
             messages.error(request, 'Error sending email. Please try again later')
         except Exception as e:
+            _log_test(subject, e)
             messages.error(request, f'An error occured: {e}')
     
     def save_settings(self):
         config.save(self.cleaned_data)
                     
+def _log_test(subject, error):
+    """HikeAndMap: the test mail in the mail log too."""
+    try:
+        if error is None:
+            entry = maillog.add('', 'test', subject, status='sent')
+            maillog.update(entry, attempts=1, sent=maillog.now())
+        else:
+            maillog.add('', 'test', subject, status='failed', error="%s: %s" % (error.__class__.__name__, str(error)))
+    except Exception:
+        pass
+
+
+def _mail_log():
+    """HikeAndMap: the mail log for the page, newest first."""
+    try:
+        return maillog.entries()
+    except Exception:
+        return []
+
+
 class Plugin(PluginBase):
     def main_menu(self):
         return [Menu(_("Task Notification"), self.public_url(""), "fa fa-envelope fa-fw")]
@@ -126,7 +153,8 @@ class Plugin(PluginBase):
                 config_data['notification_app_name'] = config_data['notification_app_name'] or settings.app_name
                 form = ConfigurationForm(initial=config_data)
             
-            return render(request, self.template_path('index.html'), {'form' : form, 'title' : 'Task Notification'})
+            return render(request, self.template_path('index.html'), {'form' : form, 'title' : 'Task Notification',
+                                                                      'mail_log': _mail_log()})
         
         return [
             MountPoint('$', index),

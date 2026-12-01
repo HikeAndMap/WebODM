@@ -103,4 +103,35 @@
     <button name="test_configuration" value="yes" class="btn btn-info">Send Test Email</button>
   </div>
 </form>
+
+<hr>
+<h3 id="mail-log">Mail log</h3>
+<p class="text-muted">The last {{ mail_log|length }} mail(s), newest first (at most 100). Every mail is sent by a job of its own and tried up to 3 times, a minute apart. <b>sent</b> means the mail server accepted it; whether it then reached the inbox shows in the mail service's own log (smtp2go: Reports, Activity). <b>queued</b> for more than a few minutes means its job never ran: WebODM's worker was stopped or restarted in between.</p>
+{% if mail_log %}
+<div class="table-responsive">
+<table class="table table-sm table-striped tn-mail-log">
+  <thead><tr><th>Time</th><th>Task</th><th>Mail</th><th>Status</th><th>Details</th></tr></thead>
+  <tbody>
+  {% for m in mail_log %}
+    <tr>
+      <td class="tn-time" data-time="{{ m.time }}">{{ m.time }}</td>
+      <td>{{ m.task }}</td>
+      <td>{{ m.subject }}</td>
+      <td><span class="tn-status tn-{{ m.status }}">{{ m.status }}</span>{% if m.attempts and m.attempts > 1 %} (attempt {{ m.attempts }}){% endif %}</td>
+      <td class="tn-details">{% if m.sent %}<span class="tn-time" data-time="{{ m.sent }}">{{ m.sent }}</span>{% endif %}{% if m.error %}{% if m.sent %}<br>{% endif %}{{ m.error }}{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p>No mails yet.</p>
+{% endif %}
+<script>
+  // the times are stored in UTC: shown in the viewer's own time zone
+  document.querySelectorAll('.tn-time').forEach(function (el) {
+    var d = new Date(el.getAttribute('data-time'));
+    if (!isNaN(d)) el.textContent = d.toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'});
+  });
+</script>
 {% endblock %}
