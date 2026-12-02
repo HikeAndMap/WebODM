@@ -26,7 +26,10 @@ STEPS = [
     ('reconstruct', 'Reconstruction (bundle adjustment)', r'opensfm"?\s+reconstruct\b', 37.0, None),
     ('undistort', 'Statistics, undistorting the photos', r'opensfm"?\s+compute_statistics', 8.5, None),
     ('depthmaps', 'Depth maps', r'Running openmvs stage', 19.0, None),
-    ('densefilter', 'Fusing and filtering the dense cloud', r'DensifyPointCloud"?\s+--filter-point-cloud', 3.0, None),
+    # one piece: DensifyPointCloud --filter-point-cloud ... -i scene_dense.mvs. In pieces ([PATCH16], or after running out of memory) the pieces are fused and
+    # filtered one by one from "Computing sub-scenes" on, each filtered as DensifyPointCloud "<piece>_dense.mvs" --filter-point-cloud (2026-12-02: Teodora
+    # Alonzo's step 8 was not seen, so it had no mail and no time)
+    ('densefilter', 'Fusing and filtering the dense cloud', r'DensifyPointCloud"?\s+(?:"[^"]*"\s+)?--filter-point-cloud|Computing sub-scenes', 3.0, None),
     ('filterpoints', 'Outlier filter', r'Running odm_filterpoints stage', 0.7, None),
     ('meshing', '2.5D mesh', r'Running odm_meshing stage', 0.8, None),
     ('texturing_start', 'Texturing: preparing', r'Running mvs_texturing stage', 0.1, None),
