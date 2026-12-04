@@ -238,6 +238,9 @@ class Task(models.Model):
         (pending_actions.RESIZE, 'RESIZE'),
         (pending_actions.IMPORT, 'IMPORT'),
         (pending_actions.COMPACT, 'COMPACT'),
+        (pending_actions.PAUSE, 'PAUSE'),
+        (pending_actions.FREEZE, 'FREEZE'),
+        (pending_actions.RESUME, 'RESUME'),
     )
 
     TASK_PROGRESS_LAST_VALUE = 0.85
@@ -292,6 +295,9 @@ class Task(models.Model):
     compacted = models.BooleanField(default=False, help_text=_("A flag indicating whether this task was compacted"), verbose_name=_("Compact"))
     crop = GeometryField(null=True, blank=True, srid=4326, help_text=_("Polygon defining the crop area of this task"), verbose_name=_("Crop Polygon"))
     media = fields.JSONField(default=list, blank=True, help_text=_("List of media files associated with this task"), verbose_name=_("Media"))
+    # HikeAndMap [PATCH20]: the pause of a running task as its node reports it ({state: requested | paused | frozen,
+    # since, before}), or null
+    pause_state = fields.JSONField(null=True, blank=True, default=None, help_text=_("Pause of the running task (requested, paused or frozen), as its processing node reports it"), verbose_name=_("Pause"))
 
     
     class Meta:
@@ -890,6 +896,24 @@ class Task(models.Model):
                     self.save()
                     return
 
+                elif self.pending_action in (pending_actions.PAUSE, pending_actions.FREEZE, pending_actions.RESUME):
+                    # HikeAndMap [PATCH20]: passed on to the processing node; the task keeps running there (paused after
+                    # its step, frozen, or going on), so its status stays as it is
+                    action = {pending_actions.PAUSE: 'pause', pending_actions.FREEZE: 'freeze', pending_actions.RESUME: 'resume'}[self.pending_action]
+                    if self.processing_node and self.uuid and self.status == status_codes.RUNNING:
+                        try:
+                            self.processing_node.pause_action(self.uuid, action)
+                            logger.info("{} of {} passed to its processing node".format(action.capitalize(), self))
+                        except Exception as e:
+                            logger.warning("Cannot {} {} on its processing node: {}".format(action, self, str(e)))
+                            if "404" in str(e):
+                                # a node without [PATCH20] (before node-patch20) has no such route
+                                self.last_error = "Cannot {}: this task's node cannot pause or freeze tasks (it needs node-patch20 or later); the task goes on running".format(action)
+                            else:
+                                self.last_error = "Cannot {}: {}".format(action, str(e))
+                    self.pending_action = None
+                    self.save()
+
             if self.processing_node:
                 # Need to update status (first time, queued or running?)
                 if self.uuid and self.status in [None, status_codes.QUEUED, status_codes.RUNNING]:
@@ -903,6 +927,8 @@ class Task(models.Model):
 
                     self.processing_time = info.processing_time
                     self.status = info.status.value
+                    # HikeAndMap [PATCH20]: paused or frozen, as the node reports it (only while running)
+                    self.pause_state = getattr(info, 'pause', None) if self.status == status_codes.RUNNING else None
 
                     if len(info.output) > 0:
                         self.console += "\n".join(info.output) + '\n'

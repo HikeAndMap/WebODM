@@ -14,6 +14,7 @@ from webodm import settings
 import json
 from pyodx import Node
 from pyodx import exceptions
+from pyodx.types import TaskInfo
 from django.db.models import signals
 from datetime import timedelta
 import logging
@@ -150,7 +151,14 @@ class ProcessingNode(models.Model):
         """
         api_client = self.api_client()
         task = api_client.get_task(uuid)
-        task_info = task.info(with_output)
+        # HikeAndMap [PATCH20]: read as JSON first, as pyodx's TaskInfo keeps only the fields it knows, and our NodeODX
+        # adds "pause" (requested, paused or frozen)
+        query = {}
+        if with_output is not None:
+            query['with_output'] = with_output
+        raw = task.get('/task/{}/info'.format(uuid), query)
+        task_info = TaskInfo(raw)
+        task_info.pause = raw.get('pause') if isinstance(raw, dict) else None
 
         # Output support for older clients
         if not api_client.version_greater_or_equal_than("1.5.1") and with_output:
@@ -174,6 +182,18 @@ class ProcessingNode(models.Model):
         api_client = self.api_client()
         task = api_client.get_task(uuid)
         return task.cancel()
+
+    def pause_action(self, uuid, action):
+        """
+        HikeAndMap [PATCH20]: pause a running task after its current step ('pause'), freeze it at once ('freeze') or
+        continue it ('resume'), on our NodeODX (POST /task/pause, /task/freeze, /task/resume)
+        """
+        if action not in ('pause', 'freeze', 'resume'):
+            raise ValueError("Unknown action: {}".format(action))
+        result = self.api_client().post('/task/{}'.format(action), data={'uuid': uuid})
+        if isinstance(result, dict) and not result.get('success', False):
+            raise exceptions.NodeResponseError(result.get('error', 'the node refused it'))
+        return True
 
     def remove_task(self, uuid):
         """

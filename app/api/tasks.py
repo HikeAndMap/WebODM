@@ -103,7 +103,7 @@ class TaskSerializer(serializers.ModelSerializer):
     class Meta:
         model = models.Task
         exclude = ('orthophoto_extent', 'dsm_extent', 'dtm_extent', )
-        read_only_fields = ('processing_time', 'status', 'last_error', 'created_at', 'pending_action', 'available_assets', 'size', )
+        read_only_fields = ('processing_time', 'status', 'last_error', 'created_at', 'pending_action', 'available_assets', 'size', 'pause_state', )
 
 
 def check_processing_node_perms(request):
@@ -161,6 +161,19 @@ class TaskViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['post'])
     def cancel(self, *args, **kwargs):
         return self.set_pending_action(pending_actions.CANCEL, *args, **kwargs)
+
+    # HikeAndMap [PATCH20]: pause a running task after its current step, freeze it at once, continue it
+    @action(detail=True, methods=['post'])
+    def pause(self, *args, **kwargs):
+        return self.set_pending_action(pending_actions.PAUSE, *args, **kwargs)
+
+    @action(detail=True, methods=['post'])
+    def freeze(self, *args, **kwargs):
+        return self.set_pending_action(pending_actions.FREEZE, *args, **kwargs)
+
+    @action(detail=True, methods=['post'])
+    def resume(self, *args, **kwargs):
+        return self.set_pending_action(pending_actions.RESUME, *args, **kwargs)
 
     @action(detail=True, methods=['post'])
     def restart(self, *args, **kwargs):

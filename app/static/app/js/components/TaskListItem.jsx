@@ -534,13 +534,32 @@ class TaskListItem extends React.Component {
     if (status === "") status = _("Sending images to processing node");
 
     if (!task.processing_node && !imported && task.status !== statusCodes.COMPLETED) status = _("Waiting for a node...");
+
+    // HikeAndMap [PATCH20]: a running task paused after its step, or frozen
+    const pause = task.status === statusCodes.RUNNING ? task.pause_state : null;
+    if (pause){
+      const since = pause.since ? new Date(pause.since).toLocaleString() : "";
+      if (pause.state === "requested") status = _("Pausing after the current step...");
+      else if (pause.state === "paused") status = interpolate(_("Paused before %(step)s since %(since)s (Continue to go on)"), { step: pause.before || "", since });
+      else if (pause.state === "frozen") status = interpolate(_("Frozen since %(since)s (Continue to go on)"), { since });
+    }
+
     if (task.pending_action !== null) status = pendingActions.description(task.pending_action);
 
-    const disabled = this.state.actionButtonsDisabled || 
+    const disabled = this.state.actionButtonsDisabled ||
                     ([pendingActions.CANCEL,
                       pendingActions.REMOVE,
                       pendingActions.COMPACT,
-                      pendingActions.RESTART].indexOf(task.pending_action) !== -1);
+                      pendingActions.RESTART,
+                      pendingActions.PAUSE,
+                      pendingActions.FREEZE,
+                      pendingActions.RESUME].indexOf(task.pending_action) !== -1);
+    // HikeAndMap [PATCH20]: which of Pause / Freeze / Continue apply
+    const canPause = task.status === statusCodes.RUNNING && task.processing_node && !imported && this.props.hasPermission("change");
+    const showPause = canPause && !pause;
+    const showFreeze = canPause && (!pause || pause.state === "requested");
+    const showResume = canPause && !!pause;
+    const freezeConfirm = _("Freeze stops every process of this task at once, also in the middle of a long step. Its memory stays taken until the server moves it to swap. Continue lets it go on where it stopped. Freeze now?");
     const editable = this.props.hasPermission("change") && [statusCodes.FAILED, statusCodes.COMPLETED, statusCodes.CANCELED].indexOf(task.status) !== -1;
     const actionLoading = this.state.actionLoading;
     const showAssetButtons = task.status === statusCodes.COMPLETED;
@@ -602,6 +621,20 @@ class TaskListItem extends React.Component {
           {
             className: "pull-right"
           });
+      }
+
+      // HikeAndMap [PATCH20]
+      if (showResume){
+        addActionButton(" " + _("Continue"), "btn-primary", "fa fa-play fa-fw", this.genActionApiCall("resume", {defaultError: _("Cannot continue the task.")}),
+          { className: "pull-right" });
+      }
+      if (showFreeze){
+        addActionButton(" " + _("Freeze now"), "btn-default", "far fa-snowflake fa-fw", this.genActionApiCall("freeze", {confirm: freezeConfirm, defaultError: _("Cannot freeze the task.")}),
+          { className: "pull-right" });
+      }
+      if (showPause){
+        addActionButton(" " + _("Pause after this step"), "btn-default", "fa fa-pause fa-fw", this.genActionApiCall("pause", {defaultError: _("Cannot pause the task.")}),
+          { className: "pull-right" });
       }
 
       if ([statusCodes.FAILED, statusCodes.COMPLETED, statusCodes.CANCELED].indexOf(task.status) !== -1 &&
@@ -869,6 +902,11 @@ class TaskListItem extends React.Component {
         (task.processing_node || imported) && this.props.hasPermission("change")){
         addTaskAction(_("Cancel"), "glyphicon glyphicon-remove-circle", this.genActionApiCall("cancel", {defaultError: _("Cannot cancel task.")}));
     }
+
+    // HikeAndMap [PATCH20]
+    if (showPause) addTaskAction(_("Pause after this step"), "fa fa-pause", this.genActionApiCall("pause", {defaultError: _("Cannot pause the task.")}));
+    if (showFreeze) addTaskAction(_("Freeze now"), "far fa-snowflake", this.genActionApiCall("freeze", {confirm: freezeConfirm, defaultError: _("Cannot freeze the task.")}));
+    if (showResume) addTaskAction(_("Continue"), "fa fa-play", this.genActionApiCall("resume", {defaultError: _("Cannot continue the task.")}));
 
     // Ability to change options
     if (editable || (!task.processing_node && this.props.hasPermission("change"))){
