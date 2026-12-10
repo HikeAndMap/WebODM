@@ -10,8 +10,12 @@ The shares are those of two measured runs on our server (New Lucban, 5,463 photo
 adjustment; Alfonso Tabora, 6,277 photos, 59 h 25 min; see the run-timing page of the Mapanan Utilities documentation).
 The vehicle and wire detection of [PATCH7] and [PATCH8] are counted per photo instead. A rough estimate: it improves as
 steps finish, because the time the finished steps really took scales the rest.
+
+With the Timing Data plugin on (coreplugins/timingdata), the expected seconds of every step come from measured runs
+instead of the shares, from the start of the run; the shares stay for the steps it has no runs for.
 """
 import json
+import math
 import os
 import re
 
@@ -152,11 +156,12 @@ def step_number(starts, step, options=None):
     return (keys.index(step) + 1 if step in keys else None), len(steps)
 
 
-def estimate(starts, elapsed, photos, options=None):
+def estimate(starts, elapsed, photos, options=None, predicted=None):
     """
     starts: {step key: seconds since the start of the run at which it began}; elapsed: seconds now; photos: number of
-    photos. Returns a dict with the current step, its number, the number of steps, percent, elapsed and remaining seconds
-    (None when it cannot be estimated yet), or None when no step has been seen.
+    photos. predicted: {step key: {'seconds', 'runs'}} from measured runs (the Timing Data plugin), or None. Returns a
+    dict with the current step, its number, the number of steps, percent, elapsed and remaining seconds (None when it
+    cannot be estimated yet), or None when no step has been seen.
     """
     seen = [k for k, *_ in STEPS if k in starts]
     if not seen or elapsed is None:
@@ -207,6 +212,13 @@ def estimate(starts, elapsed, photos, options=None):
             future += share * per_share if share else (per_photo or 0) * photos
         remaining = cur_left + future
 
+    source, runs = 'shares', None
+    if predicted:
+        r = _from_predicted(steps, ci, duration, in_current, photos, predicted)
+        if r is not None:
+            remaining, runs = r
+            source = 'runs'
+
     percent = None
     if remaining is not None and elapsed + remaining > 0:
         percent = 100.0 * elapsed / (elapsed + remaining)
@@ -220,11 +232,63 @@ def estimate(starts, elapsed, photos, options=None):
         'remaining': remaining,
         'percent': percent,
         'measured_share': round(100.0 * done_share / total_share, 1) if total_share else 0.0,
+        'source': source,
+        'runs': runs,
     }
+
+
+PREDICTED_TRUST = 0.25   # share of the expected run that must be finished before its measured speed counts fully
+SPEED_RANGE = (0.33, 3.0)
+
+
+def _from_predicted(steps, ci, duration, in_current, photos, predicted):
+    """The time left from the expected seconds of every step (measured runs), scaled by how fast this run has been so far
+    against those expectations: a run going 20 % slower than expected is expected to stay so. A step without an
+    expectation gets the fixed shares, at the same scale. Returns (seconds, runs behind the expectations) or None."""
+    exp = {k: (predicted.get(k) or {}).get('seconds') for k, *_ in steps}
+    have = [k for k, v in exp.items() if v]
+    if not have:
+        return None
+    total_exp = sum(exp[k] for k in have)
+    share_have = sum(s[3] for s in steps if s[0] in have and s[3])
+    per_share = total_exp / share_have if share_have else None
+    for k, _, _, share, per_photo in steps:          # steps without an expectation: shares (or seconds per photo)
+        if not exp.get(k):
+            exp[k] = share * per_share if (share and per_share) else ((per_photo or 0) * photos or None)
+    # how fast this run is: the mean of log(real / expected) over the finished steps, each counted by the square root of
+    # its expected time - one step far off (a hard reconstruction) does not set the speed of all the others
+    lsum = wsum = done_exp = 0.0
+    for i in range(ci):
+        d = duration(i)
+        e = exp.get(steps[i][0])
+        if d is not None and d > 0 and e:
+            w = math.sqrt(e)
+            lsum += w * math.log(min(SPEED_RANGE[1], max(SPEED_RANGE[0], d / e)))
+            wsum += w
+            done_exp += e
+    speed = 1.0
+    if wsum > 0:
+        trust = min(1.0, done_exp / (PREDICTED_TRUST * sum(v for v in exp.values() if v)))
+        speed = math.exp(trust * lsum / wsum)
+    cur = (exp.get(steps[ci][0]) or 0) * speed
+    left = max(cur - in_current, in_current * 0.1)
+    left += sum((exp.get(k) or 0) * speed for k, *_ in steps[ci + 1:])
+    runs = max((predicted.get(k) or {}).get('runs') or 0 for k in have)
+    return left, runs
+
+
+def predicted_for_task(task):
+    """The expected seconds of every step of this task from measured runs, when the Timing Data plugin is on (else None)."""
+    try:
+        from app.plugins.functions import get_plugin_by_name
+        plugin = get_plugin_by_name('timingdata', only_active=True)
+        return plugin.predict_task(task) if plugin is not None else None
+    except Exception:
+        return None
 
 
 def for_task(task):
     """The estimate of a running task, read from its step file."""
     d = load(task)
     elapsed = task.processing_time / 1000.0 if task.processing_time and task.processing_time > 0 else None
-    return estimate(d['starts'], elapsed, task.images_count, task.options)
+    return estimate(d['starts'], elapsed, task.images_count, task.options, predicted=predicted_for_task(task))

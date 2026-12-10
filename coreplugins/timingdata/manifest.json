@@ -1,0 +1,13 @@
+{
+	"name": "Timing Data",
+	"webodmMinVersion": "0.6.2",
+	"description": "How long every step of a run takes, measured on completed runs and shared through a public GitHub repository (only numbers), for a better estimate of the time left",
+	"version": "1.0.0",
+	"author": "HikeAndMap",
+	"email": "",
+	"repository": "https://github.com/HikeAndMap/WebODM",
+	"tags": ["timing", "estimate"],
+	"homepage": "https://github.com/HikeAndMap/WebODM",
+	"experimental": false,
+	"deprecated": false
+}

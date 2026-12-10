@@ -145,6 +145,7 @@
         remaining: "{% trans 'Estimated remaining' %}",
         about: "{% trans 'about' %}",
         rough: "{% trans 'rough estimate' %}",
+        fromRuns: "{% trans 'from measured runs' %}",
         later: "{% trans 'after the first steps (feature extraction)' %}"
     };
 
@@ -181,7 +182,9 @@
             html += '<div class="progress" style="margin: 6px 0 4px 0; height: 22px;"><div class="progress-bar progress-bar-success" role="progressbar" style="width: ' +
                     (p === null ? 0 : p.toFixed(1)) + '%; min-width: 3em; line-height: 22px; background-color: #5cb85c;">' + (p === null ? '?' : p.toFixed(0) + ' %') + '</div></div>';
             html += esc(TXT.elapsed) + ': ' + dur(t.elapsed) + ' | ' + esc(TXT.remaining) + ': ';
-            html += (e && e.remaining !== null && e.remaining !== undefined) ? (esc(TXT.about) + ' ' + dur(e.remaining) + ' (' + esc(TXT.rough) + ')') : esc(TXT.later);
+            // HikeAndMap Timing Data: an estimate from measured runs (the plugin) or from the fixed shares
+            var how = (e && e.source === 'runs') ? (esc(TXT.fromRuns) + (e.runs ? ': ' + e.runs : '')) : esc(TXT.rough);
+            html += (e && e.remaining !== null && e.remaining !== undefined) ? (esc(TXT.about) + ' ' + dur(e.remaining) + ' (' + how + ')') : esc(TXT.later);
             html += '</div>';
         });
         el.innerHTML = html;
