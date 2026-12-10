@@ -134,9 +134,22 @@ def _option(options, name):
     return None
 
 
+# the first and the last step of every ODX stage (rerun-from / end-with name stages)
+STAGE_FIRST = {'dataset': 'dataset', 'split': 'features', 'merge': 'features', 'opensfm': 'features', 'openmvs': 'depthmaps',
+               'odm_filterpoints': 'filterpoints', 'odm_meshing': 'meshing', 'mvs_texturing': 'texturing_start',
+               'odm_georeferencing': 'georeferencing', 'odm_dem': 'dem', 'odm_orthophoto': 'orthophoto',
+               'odm_report': 'report', 'odm_postprocess': 'postprocess'}
+STAGE_LAST = {'dataset': 'dataset', 'split': 'dataset', 'merge': 'dataset', 'opensfm': 'undistort', 'openmvs': 'densefilter',
+              'odm_filterpoints': 'filterpoints', 'odm_meshing': 'meshing', 'mvs_texturing': 'texturing',
+              'odm_georeferencing': 'entwine', 'odm_dem': 'dem', 'odm_orthophoto': 'orthophoto', 'odm_report': 'report',
+              'odm_postprocess': 'postprocess'}
+
+
 def run_steps(starts, options=None):
     """The steps of this run, in order: from the first one seen (the steps before it did not run: a restart from a later
-    stage), without the ones the task options switch off. The Diagnostic page and the step mails number them the same way."""
+    stage), without the ones the task options switch off. A restart (rerun-from) still prints "Running ... stage" for the
+    stages it skips, so the steps before its stage are left out by the option, and those after end-with too. The
+    Diagnostic page and the step mails number them the same way."""
     seen = [k for k, *_ in STEPS if k in starts]
     if not seen:
         return []
@@ -146,7 +159,16 @@ def run_steps(starts, options=None):
     if _option(options, 'orthophoto-keep-wires') in (True, 'true', 'True'):
         skip.add('wires')
     first = _INDEX[seen[0]]
-    return [s for i, s in enumerate(STEPS) if i >= first and s[0] not in skip]
+    last = len(STEPS) - 1
+    rf = _option(options, 'rerun-from')
+    if isinstance(rf, list):
+        rf = rf[0] if rf else None
+    if rf in STAGE_FIRST:
+        first = max(first, _INDEX[STAGE_FIRST[rf]])
+    ew = _option(options, 'end-with')
+    if ew in STAGE_LAST:
+        last = _INDEX[STAGE_LAST[ew]]
+    return [s for i, s in enumerate(STEPS) if first <= i <= last and s[0] not in skip]
 
 
 def step_number(starts, step, options=None):
@@ -167,8 +189,18 @@ def estimate(starts, elapsed, photos, options=None, predicted=None):
     if not seen or elapsed is None:
         return None
     steps = run_steps(starts, options)
-    current = max(seen, key=lambda k: _INDEX[k])
-    ci = next(i for i, s in enumerate(steps) if s[0] == current)
+    if not steps:
+        return None
+    keys = [s[0] for s in steps]
+    in_run = [k for k in seen if k in keys]
+    if in_run:
+        current = max(in_run, key=lambda k: _INDEX[k])
+    else:
+        # a restart going through the stages it skips: its first step has not begun yet
+        current = keys[0]
+        starts = dict(starts)
+        starts[current] = None
+    ci = keys.index(current)
     photos = max(0, int(photos or 0))
 
     def duration(i):
