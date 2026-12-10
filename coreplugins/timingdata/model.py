@@ -61,6 +61,7 @@ EXP_RANGE = (0.6, 1.8)
 SAME_QUALITY = 10.0     # weight of a run with the same quality setting
 SAME_MACHINE = 2.0      # weight of a run on the same kind of machine (CPUs, memory within 10 %)
 SHARED_PENALTY = 0.5    # weight of a run that shared the machine with another run for more than a fifth of its time
+RESTARTED_WEIGHT = 1.0 / 3   # weight of a restarted run: a step may have skipped work it found done
 
 
 def _level(v):
@@ -217,6 +218,8 @@ def predict(task, records, exps=None):
                 w *= SAME_MACHINE
             if _shared(r):
                 w *= SHARED_PENALTY
+            if (r.get('times') or {}).get('restarted'):
+                w *= RESTARTED_WEIGHT
             num += w * math.log(est)
             den += w
             n += 1

@@ -16,6 +16,11 @@ names, places, coordinates or photo names. Time a task was paused or frozen is l
 <h3>What would be sent</h3>
 {% for p in preview %}
 <p><b>{{ p.name }}</b> <span class="text-muted">(the name stays here, it is not sent)</span></p>
+{% if p.restarted %}
+<div class="alert alert-warning">This run was <b>restarted</b>: only the steps that ran again are in it. Their times may not
+be entirely correct when the node, the patches or the settings changed between the runs, or when a step found its earlier
+output and skipped part of its work. It is not sent on its own; send it only if you know the restart ran the same way.</div>
+{% endif %}
 <pre style="max-height: 400px; overflow: auto;">{{ p.text }}</pre>
 {% endfor %}
 <p><a href="{{ back_url }}">Back</a></p>
@@ -59,7 +64,7 @@ names, places, coordinates or photo names. Time a task was paused or frozen is l
 <hr>
 <h3>Runs the estimates rest on</h3>
 <p>{{ all_count }} run{{ all_count|pluralize }} ({{ local_count }} from this server).
-Shared runs last fetched: {{ fetch.time }}{% if fetch.ok %}, {{ fetch.runs }} run{{ fetch.runs|pluralize }}{% elif fetch.error %},
+Shared runs last fetched: <span {% if fetch.ts %}data-ts="{{ fetch.ts }}" data-fmt="datetime"{% endif %}>{{ fetch.time }}</span>{% if fetch.ok %}, {{ fetch.runs }} run{{ fetch.runs|pluralize }}{% elif fetch.error %},
 <span class="text-danger">failed: {{ fetch.error }}</span>{% endif %}.</p>
 <form method="post">{% csrf_token %}<input type="hidden" name="action" value="fetch">
   <button type="submit" class="btn btn-default btn-sm">Fetch the shared runs now</button></form>
@@ -85,16 +90,18 @@ size with the same quality exist, else a starting value.</p>
 
 <hr>
 <h3>Completed tasks</h3>
-<p>Tick the runs to send, or look first at what would be sent.</p>
-<form method="post">
+<p>Tick the runs to send, or look first at what would be sent. A <b>restarted</b> task is never sent on its own: only the steps
+that ran again are in its record, and their times may be off when the node, the patches or the settings changed between the
+runs. It still counts for the estimates here, at a third of the weight of a full run.</p>
+<form method="post" id="sendForm">
   {% csrf_token %}
   <table class="table table-condensed">
     <tr><th></th><th>Task</th><th>Project</th><th>Photos</th><th>Created</th><th>Processing time</th><th>Sent</th></tr>
     {% for t in completed %}
     <tr>
-      <td><input type="checkbox" name="task" value="{{ t.id }}"></td>
-      <td>{{ t.name }}</td><td>{{ t.project }}</td><td>{{ t.photos }}</td><td>{{ t.created }}</td><td>{{ t.time }}</td>
-      <td>{% if t.uploaded %}{{ t.uploaded.file }}{% elif t.recorded %}<span class="text-muted">kept here</span>{% else %}-{% endif %}</td>
+      <td><input type="checkbox" name="task" value="{{ t.id }}" {% if t.restarted %}data-restarted="1"{% endif %}></td>
+      <td>{{ t.name }}</td><td>{{ t.project }}</td><td>{{ t.photos }}</td><td><span data-ts="{{ t.created_ts }}" data-fmt="date">{{ t.created }}</span></td><td>{{ t.time }}</td>
+      <td>{% if t.uploaded %}{{ t.uploaded.file }}{% elif t.restarted %}<span class="text-warning">restarted: not sent on its own</span>{% elif t.recorded %}<span class="text-muted">kept here</span>{% else %}-{% endif %}</td>
     </tr>
     {% empty %}
     <tr><td colspan="7" class="text-muted">No completed tasks.</td></tr>
@@ -104,4 +111,32 @@ size with the same quality exist, else a starting value.</p>
   <button type="submit" name="action" value="upload" class="btn btn-primary" {% if not has_token %}disabled title="Needs a token"{% endif %}>Send the ticked runs</button>
 </form>
 {% endif %}
+<script>
+// a restarted run is only sent after a warning
+(function(){
+    var form = document.getElementById('sendForm');
+    if (!form) return;
+    form.addEventListener('submit', function(ev){
+        var btn = ev.submitter;
+        if (!btn || btn.value !== 'upload') return;
+        if (form.querySelectorAll('input[name=task][data-restarted]:checked').length === 0) return;
+        if (!window.confirm('A ticked run was restarted. Only the steps that ran again are sent, and their times may not be ' +
+                            'entirely correct if the node, the patches or the settings changed between the runs. Send it anyway?')){
+            ev.preventDefault();
+        }
+    });
+})();
+// the times in the browser's own time zone (the server's clock is UTC)
+(function(){
+    function two(n){ return (n < 10 ? '0' : '') + n; }
+    var els = document.querySelectorAll('[data-ts]');
+    for (var i = 0; i < els.length; i++){
+        var d = new Date(parseInt(els[i].getAttribute('data-ts'), 10) * 1000);
+        if (isNaN(d.getTime())) continue;
+        var txt = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+        if (els[i].getAttribute('data-fmt') === 'datetime') txt += ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
+        els[i].textContent = txt;
+    }
+})();
+</script>
 {% endblock %}

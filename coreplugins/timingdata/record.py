@@ -239,6 +239,16 @@ def stage_seconds(log, stats, console_lines=None):
     return out
 
 
+def restarted(stats, steps=None):
+    """A run that was restarted: our ODX merged its timing with an earlier run's, or the dataset step did not run (a
+    restart from a later stage). Only the steps that ran again are in its record; their times can be off when the earlier
+    run had other settings, another node or other patches, or when a step found its earlier output and skipped work."""
+    ts = stats.get('timing_statistics') or {}
+    if ts.get('merged_with_earlier_run'):
+        return True
+    return steps is not None and 'dataset' not in steps
+
+
 def run_id(task_id):
     """A short id of the run that cannot be traced back to the task."""
     return hashlib.sha256(('hikeandmap-timing:' + str(task_id)).encode()).hexdigest()[:12]
@@ -271,7 +281,7 @@ def build(task_id, log, stats, console_lines=None, node=None, webodm_version=Non
         'options': options_of(log),
         'times': {
             'total_seconds': round(float(log.get('totalTime')), 1) if log.get('totalTime') is not None else None,
-            'restarted': bool(ts.get('merged_with_earlier_run')),
+            'restarted': restarted(stats, steps),
             'paused_seconds': paused, 'frozen_seconds': frozen,
             'shared_machine_seconds': round(overlap, 1) if overlap is not None else None,
             'per_step_detail': bool(ts),

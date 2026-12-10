@@ -60,6 +60,25 @@ def build_for_task(task):
     return rec, None
 
 
+def is_restarted(task, local=None):
+    """True when a completed task's run was restarted (from its record here, else from its stats.json)."""
+    rec = (local or {}).get(str(task.id))
+    if rec:
+        return bool((rec.get('times') or {}).get('restarted'))
+    try:
+        import json
+        with open(task.assets_path('odm_report', 'stats.json')) as f:
+            stats = json.load(f)
+        if (stats.get('timing_statistics') or {}).get('merged_with_earlier_run'):
+            return True
+        with open(task.assets_path('log.json')) as f:
+            log = json.load(f)
+        names = [s.get('name') for s in (stats.get('timing_statistics') or {}).get('stages') or [] if (s.get('seconds') or 0) >= 1.0]
+        return bool(names) and 'dataset' not in names and bool(log)
+    except Exception:
+        return False
+
+
 def _megapixels(task):
     if task.id in _MP_CACHE:
         return _MP_CACHE[task.id]

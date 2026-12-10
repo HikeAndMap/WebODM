@@ -23,7 +23,8 @@ def _dur(sec):
 
 
 def _when(t):
-    return time.strftime('%Y-%m-%d %H:%M', time.localtime(t)) if t else '-'
+    """The server's own clock is UTC (in its container): shown as UTC, and the page turns it into the browser's time."""
+    return time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(t)) if t else '-'
 
 
 class Plugin(PluginBase):
@@ -46,9 +47,10 @@ class Plugin(PluginBase):
             out = []
             for t in Task.objects.filter(status=status_codes.COMPLETED).select_related('project').order_by('-created_at'):
                 out.append({'id': str(t.id), 'name': t.name or str(t.id), 'project': t.project.name, 'photos': t.images_count,
-                            'created': t.created_at.strftime('%Y-%m-%d'),
+                            'created': t.created_at.strftime('%Y-%m-%d'), 'created_ts': int(t.created_at.timestamp()),
                             'time': _dur(t.processing_time / 1000.0) if t.processing_time and t.processing_time > 0 else '-',
-                            'uploaded': up.get(str(t.id)), 'recorded': str(t.id) in loc})
+                            'uploaded': up.get(str(t.id)), 'recorded': str(t.id) in loc,
+                            'restarted': tasks.is_restarted(t, loc)})
             return out
 
         def _expected():
@@ -88,7 +90,8 @@ class Plugin(PluginBase):
                         try:
                             t = Task.objects.get(id=i)
                             rec, why = tasks.build_for_task(t)
-                            preview.append({'name': t.name or i, 'text': json.dumps(rec, indent=1) if rec else 'No record: ' + why})
+                            preview.append({'name': t.name or i, 'text': json.dumps(rec, indent=1) if rec else 'No record: ' + why,
+                                            'restarted': bool(rec and rec['times'].get('restarted'))})
                         except Exception as e:
                             preview.append({'name': i, 'text': 'No record: %s' % e})
                 elif action == 'upload':
@@ -107,7 +110,7 @@ class Plugin(PluginBase):
             return render(request, self.template_path('index.html'), {
                 'title': 'Timing Data',
                 'settings': s, 'has_token': bool(s['token']),
-                'fetch': {'time': _when(st.get('time')), 'ok': st.get('ok'), 'error': st.get('error'), 'runs': st.get('runs')},
+                'fetch': {'time': _when(st.get('time')), 'ts': int(st['time']) if st.get('time') else None, 'ok': st.get('ok'), 'error': st.get('error'), 'runs': st.get('runs')},
                 'local_count': len(store.local_records()), 'all_count': len(recs),
                 'exponents': [{'step': k, 'value': '%.2f' % v[0], 'how': v[1]} for k, v in exps.items()],
                 'completed': _completed(), 'expected': _expected(), 'preview': preview, 'back_url': self.public_url(''),
