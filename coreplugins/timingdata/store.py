@@ -143,6 +143,7 @@ def fetch():
                     except Exception:
                         continue
                     if _valid(rec):
+                        rec['_file'] = '/'.join(parts[-2:])      # runs/<name>.json, to remove it later
                         runs.append(rec)
         _write('shared_runs.json', {'repository': s['repository'], 'fetched': time.time(), 'runs': runs})
         state.update({'time': time.time(), 'ok': True, 'error': None, 'runs': len(runs), 'repository': s['repository']})
@@ -197,16 +198,63 @@ def upload(task_id, rec):
         ', %.1f h' % (tot / 3600.0) if tot else '')
     body = {'message': msg,
             'content': base64.b64encode((json.dumps(rec, indent=1, sort_keys=False) + '\n').encode('utf-8')).decode('ascii')}
-    r = requests.put('https://api.github.com/repos/%s/contents/%s' % (s['repository'], name),
-                     headers={'Authorization': 'Bearer ' + s['token'], 'Accept': 'application/vnd.github+json'},
-                     json=body, timeout=60)
+    url = 'https://api.github.com/repos/%s/contents/%s' % (s['repository'], name)
+    headers = {'Authorization': 'Bearer ' + s['token'], 'Accept': 'application/vnd.github+json'}
+    r = requests.put(url, headers=headers, json=body, timeout=60)
     if r.status_code in (200, 201):
         ok, why = True, name
     elif r.status_code == 422 and 'sha' in r.text:
-        ok, why = True, name + ' (was already there)'
+        # already there: replaced by the new record (a record made by a newer version of the plugin)
+        g = requests.get(url, headers=headers, timeout=60)
+        if g.status_code != 200:
+            return False, 'GitHub answered %d: %s' % (g.status_code, g.text[:200])
+        body['sha'] = g.json().get('sha')
+        body['message'] = msg + ' (updated)'
+        r = requests.put(url, headers=headers, json=body, timeout=60)
+        if r.status_code not in (200, 201):
+            return False, 'GitHub answered %d: %s' % (r.status_code, r.text[:200])
+        ok, why = True, name + ' (updated)'
     else:
         return False, 'GitHub answered %d: %s' % (r.status_code, r.text[:200])
     up = uploaded()
     up[str(task_id)] = {'run': rec['run'], 'file': name, 'time': time.time()}
     _ds().set_json('uploaded', up)
     return ok, why
+
+
+def remove(run, file=None):
+    """Removes one run from the data repository (its file; git keeps it in the history), from the copy of the shared
+    runs and from this server's records, so the estimates no longer use it. Returns (True, file) or (False, reason)."""
+    import requests
+    s = settings()
+    if not s['token']:
+        return False, 'no token in the settings'
+    if not file:
+        for rec in shared_records():
+            if rec.get('run') == run:
+                file = rec.get('_file')
+        for rec in local_records().values():
+            if not file and rec.get('run') == run:
+                file = file_name(rec)
+    if not file or not file.startswith('runs/') or '..' in file:
+        return False, 'its file in the repository is not known - fetch the shared runs first'
+    url = 'https://api.github.com/repos/%s/contents/%s' % (s['repository'], file)
+    headers = {'Authorization': 'Bearer ' + s['token'], 'Accept': 'application/vnd.github+json'}
+    g = requests.get(url, headers=headers, timeout=60)
+    if g.status_code == 404:
+        gone = True
+    elif g.status_code != 200:
+        return False, 'GitHub answered %d: %s' % (g.status_code, g.text[:200])
+    else:
+        gone = False
+        r = requests.delete(url, headers=headers, json={'message': 'Run %s removed' % run, 'sha': g.json().get('sha')}, timeout=60)
+        if r.status_code != 200:
+            return False, 'GitHub answered %d: %s' % (r.status_code, r.text[:200])
+    d = _read('shared_runs.json', {})
+    d['runs'] = [x for x in d.get('runs', []) if x.get('run') != run]
+    _write('shared_runs.json', d)
+    loc = local_records()
+    _write('local_runs.json', {k: v for k, v in loc.items() if v.get('run') != run})
+    up = uploaded()
+    _ds().set_json('uploaded', {k: v for k, v in up.items() if v.get('run') != run})
+    return True, file + (' (was already gone)' if gone else '')

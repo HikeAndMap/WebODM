@@ -37,20 +37,43 @@ class Plugin(PluginBase):
         return tasks.predict_task(task)
 
     def app_mount_points(self):
-        from . import store, tasks, model
+        from . import store, tasks, model, rows
         from app.models import Task
         from nodeodm import status_codes
 
-        def _completed():
+        def _runs():
+            """Every run: the completed tasks here and the runs in the repository, matched by their run id."""
+            from . import record as rec_mod
             up = store.uploaded()
             loc = store.local_records()
-            out = []
+            shared = {r.get('run'): r for r in store.shared_records()}
+            sent = {v.get('run') for v in up.values()}
+            base = store.all_records()
+            out, seen = [], set()
             for t in Task.objects.filter(status=status_codes.COMPLETED).select_related('project').order_by('-created_at'):
-                out.append({'id': str(t.id), 'name': t.name or str(t.id), 'project': t.project.name, 'photos': t.images_count,
-                            'created': t.created_at.strftime('%Y-%m-%d'), 'created_ts': int(t.created_at.timestamp()),
-                            'time': _dur(t.processing_time / 1000.0) if t.processing_time and t.processing_time > 0 else '-',
-                            'uploaded': up.get(str(t.id)), 'recorded': str(t.id) in loc,
-                            'restarted': tasks.is_restarted(t, loc)})
+                run = rec_mod.run_id(t.id)
+                rec = loc.get(str(t.id)) or shared.get(run) or tasks.light_record(t)
+                row = {'key': 'task:%s' % t.id, 'name': t.name or str(t.id), 'project': t.project.name, 'local': True}
+                if rec:
+                    row.update(rows.row(rec, base + [rec]))
+                else:
+                    row.update({'photos': t.images_count, 'quality': '-', 'steps': 'no step times', 'coverage': '-',
+                                'patches': '-', 'time': '-', 'restarted': False, 'finished': '-'})
+                in_repo = run in shared or run in sent
+                row['in_repo'] = in_repo
+                row['where'] = ('in the repository' if in_repo else
+                                'restarted: not sent on its own' if row['restarted'] else
+                                'kept here, not sent' if str(t.id) in loc else 'not sent')
+                row['file'] = (shared.get(run) or {}).get('_file') or next((v.get('file') for v in up.values() if v.get('run') == run), None)
+                seen.add(run)
+                out.append(row)
+            for run, rec in shared.items():
+                if run in seen:
+                    continue
+                row = {'key': 'run:%s' % run, 'name': 'not on this server (run %s)' % run, 'project': '', 'local': False,
+                       'in_repo': True, 'where': 'only in the repository', 'file': rec.get('_file')}
+                row.update(rows.row(rec, base))
+                out.append(row)
             return out
 
         def _expected():
@@ -70,7 +93,9 @@ class Plugin(PluginBase):
             preview = None
             if request.method == 'POST':
                 action = request.POST.get('action')
-                ids = request.POST.getlist('task')
+                keys = request.POST.getlist('task')
+                ids = [k[5:] for k in keys if k.startswith('task:')]
+                runs = [k[4:] for k in keys if k.startswith('run:')]
                 if action == 'save':
                     store.save_settings(request.POST.get('repository'), request.POST.get('token'),
                                         request.POST.get('auto_upload') == 'on', request.POST.get('use_shared') == 'on')
@@ -101,6 +126,16 @@ class Plugin(PluginBase):
                         ok, msg = tasks.upload_task(i)
                         name = Task.objects.filter(id=i).values_list('name', flat=True).first() or i
                         (messages.success if ok else messages.error)(request, '%s: %s' % (name, msg))
+                elif action == 'remove':
+                    from . import record as rec_mod
+                    if not store.settings()['token']:
+                        messages.error(request, 'Paste a token in the settings first.')
+                    else:
+                        names = {rec_mod.run_id(i): (Task.objects.filter(id=i).values_list('name', flat=True).first() or i) for i in ids}
+                        for run in list(names) + runs:
+                            ok, msg = store.remove(run)
+                            (messages.success if ok else messages.error)(request, '%s: removed %s' % (names.get(run, 'run ' + run), msg) if ok
+                                                                       else '%s: %s' % (names.get(run, 'run ' + run), msg))
                 if action != 'preview':
                     return redirect(self.public_url(''))
             s = store.settings()
@@ -113,7 +148,7 @@ class Plugin(PluginBase):
                 'fetch': {'time': _when(st.get('time')), 'ts': int(st['time']) if st.get('time') else None, 'ok': st.get('ok'), 'error': st.get('error'), 'runs': st.get('runs')},
                 'local_count': len(store.local_records()), 'all_count': len(recs),
                 'exponents': [{'step': k, 'value': '%.2f' % v[0], 'how': v[1]} for k, v in exps.items()],
-                'completed': _completed(), 'expected': _expected(), 'preview': preview, 'back_url': self.public_url(''),
+                'runs': _runs(), 'expected': _expected(), 'step_count': len(rows.current_steps({})), 'preview': preview, 'back_url': self.public_url(''),
             })
 
         return [MountPoint('$', index)]

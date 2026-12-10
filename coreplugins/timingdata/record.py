@@ -192,18 +192,21 @@ def step_seconds(log, stats, console_lines=None):
                 if t0:
                     pauses.append((t0, t0 + timedelta(seconds=float(s.get('seconds') or 0))))
     frozen = frozen_spans(console_lines)
-    out = {}
+    found = {}
     for i, (key, t0, stage) in enumerate(ev):
         nxt = ev[i + 1] if i + 1 < len(ev) else None
         if nxt is not None and nxt[2] == stage:
             t1 = nxt[1]
         else:
             t1 = stage_end.get(stage)
-        if t1 is None or t1 <= t0:
+        if t1 is None or t1 < t0:
             continue
         sec = (t1 - t0).total_seconds() - _overlap(t0, t1, pauses) - _overlap(t0, t1, frozen)
-        if sec >= MIN_SECONDS:
-            out[key] = round(sec, 1)
+        found[key] = (max(0.0, sec), stage)
+    # a stage a restart skipped takes under MIN_SECONDS in all its steps: those steps did not run. A short step in a stage
+    # that did run (texturing: preparing, a fraction of a second) did run and is kept.
+    ran = {st for sec, st in found.values() if sec >= MIN_SECONDS}
+    out = {k: round(sec, 1) for k, (sec, st) in found.items() if st in ran}
     paused = sum((b - a).total_seconds() for a, b in pauses)
     froze = sum((b - a).total_seconds() for a, b in frozen)
     return out, round(paused, 1), round(froze, 1)

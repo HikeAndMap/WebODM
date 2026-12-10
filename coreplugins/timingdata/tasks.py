@@ -39,6 +39,27 @@ def _other_runs(task):
     return spans
 
 
+_LIGHT = {}            # task id -> (log.json time, record): the records the page lists, without the shared-machine check
+
+
+def light_record(task):
+    """The record of a completed task for the list on the page (not kept, not sent): None when it has no log.json."""
+    try:
+        mtime = os.path.getmtime(task.assets_path('log.json'))
+    except Exception:
+        return None
+    c = _LIGHT.get(task.id)
+    if c and c[0] == mtime:
+        return c[1]
+    r = record.read_task_folder(task.assets_path())
+    rec = None
+    if r is not None:
+        log, stats, lines, images = r
+        rec = record.build(task.id, log, stats, lines, images=images)
+    _LIGHT[task.id] = (mtime, rec)
+    return rec
+
+
 def build_for_task(task):
     """The record of a completed task, or (None, reason)."""
     from nodeodm import status_codes

@@ -37,6 +37,11 @@ output and skipped part of its work. It is not sent on its own; send it only if 
         <label for="repository">Data repository (owner/name on GitHub)</label>
         <input name="repository" id="repository" value="{{ settings.repository }}" type="text" class="form-control"/>
         <div class="text-muted">Where runs are fetched from and sent to. Public: anyone can read it.</div>
+        <div class="alert alert-info" style="margin-top: 6px;"><b>One repository per server.</b> Every server or deployment
+        should send its runs to a repository of its own, with a token of its own: run times depend on the machine, its
+        processors, memory and disks, the nodes and the patches, so runs of different servers mixed in one place make the
+        estimates worse. Make an empty public repository with a <code>runs</code> folder, put its name here and make a
+        token for it.</div>
       </div>
     </div>
     <div class="col-sm-6">
@@ -89,26 +94,41 @@ size with the same quality exist, else a starting value.</p>
 {% endif %}
 
 <hr>
-<h3>Completed tasks</h3>
-<p>Tick the runs to send, or look first at what would be sent. A <b>restarted</b> task is never sent on its own: only the steps
-that ran again are in its record, and their times may be off when the node, the patches or the settings changed between the
-runs. It still counts for the estimates here, at a third of the weight of a full run.</p>
+<h3>All runs</h3>
+<p>The completed tasks of this WebODM and the runs in the repository, matched to each other. <b>Steps</b>: how many of
+the steps a run with its options has today (now {{ step_count }}) are in its record. <b>Covers</b>: the share of a full run's
+time today - same size, quality and options - that those steps make up; a run that misses a step that came with a later
+patch, or a restart that ran only the last steps, covers less. <b>Patches</b>: the newest of our ODX patches the run had;
+a step can work differently with newer patches (the estimates count runs with older patches less). Keep the runs that
+still describe how a run goes today; remove the ones that do not.</p>
+<p>A <b>restarted</b> task is never sent on its own: only the steps that ran again are in its record, and their times may
+be off when the node, the patches or the settings changed between the runs. It still counts for the estimates here, at a
+third of the weight of a full run.</p>
 <form method="post" id="sendForm">
   {% csrf_token %}
   <table class="table table-condensed">
-    <tr><th></th><th>Task</th><th>Project</th><th>Photos</th><th>Created</th><th>Processing time</th><th>Sent</th></tr>
-    {% for t in completed %}
+    <tr><th></th><th>Task</th><th>Photos</th><th>Quality (point cloud / features)</th><th>Steps (now {{ step_count }})</th>
+        <th>Covers</th><th>Patches</th><th>Time</th><th>Finished</th><th>Where</th></tr>
+    {% for r in runs %}
     <tr>
-      <td><input type="checkbox" name="task" value="{{ t.id }}" {% if t.restarted %}data-restarted="1"{% endif %}></td>
-      <td>{{ t.name }}</td><td>{{ t.project }}</td><td>{{ t.photos }}</td><td><span data-ts="{{ t.created_ts }}" data-fmt="date">{{ t.created }}</span></td><td>{{ t.time }}</td>
-      <td>{% if t.uploaded %}{{ t.uploaded.file }}{% elif t.restarted %}<span class="text-warning">restarted: not sent on its own</span>{% elif t.recorded %}<span class="text-muted">kept here</span>{% else %}-{% endif %}</td>
+      <td><input type="checkbox" name="task" value="{{ r.key }}" data-name="{{ r.name }}" {% if r.restarted %}data-restarted="1"{% endif %}
+                 {% if r.in_repo %}data-inrepo="1"{% endif %} {% if not r.local %}data-remote="1"{% endif %}></td>
+      <td>{% if r.local %}{{ r.name }}<br><span class="text-muted">{{ r.project }}</span>{% else %}<i class="text-muted">{{ r.name }}</i>{% endif %}</td>
+      <td>{{ r.photos }}</td><td>{{ r.quality }}</td><td>{{ r.steps }}</td>
+      <td>{% if r.low %}<span class="text-warning">{{ r.coverage }}</span>{% else %}{{ r.coverage }}{% endif %}</td>
+      <td>{{ r.patches }}</td><td>{{ r.time }}</td><td>{{ r.finished }}</td>
+      <td>{% if r.in_repo %}{{ r.where }}{% if r.file %}<br><span class="text-muted">{{ r.file }}</span>{% endif %}
+          {% elif r.restarted %}<span class="text-warning">{{ r.where }}</span>{% else %}{{ r.where }}{% endif %}</td>
     </tr>
     {% empty %}
-    <tr><td colspan="7" class="text-muted">No completed tasks.</td></tr>
+    <tr><td colspan="10" class="text-muted">No completed tasks and no runs in the repository.</td></tr>
     {% endfor %}
   </table>
   <button type="submit" name="action" value="preview" class="btn btn-default">Show what would be sent</button>
   <button type="submit" name="action" value="upload" class="btn btn-primary" {% if not has_token %}disabled title="Needs a token"{% endif %}>Send the ticked runs</button>
+  <button type="submit" name="action" value="remove" class="btn btn-danger" {% if not has_token %}disabled title="Needs a token"{% endif %}>Remove the ticked runs from the repository</button>
+  <div class="text-muted" style="margin-top: 6px;">Sending a run that is already there replaces its record. Removing deletes
+  its file (git keeps it in the repository's history) and the estimates stop using it.</div>
 </form>
 {% endif %}
 <script>
@@ -118,7 +138,16 @@ runs. It still counts for the estimates here, at a third of the weight of a full
     if (!form) return;
     form.addEventListener('submit', function(ev){
         var btn = ev.submitter;
-        if (!btn || btn.value !== 'upload') return;
+        if (!btn) return;
+        var ticked = form.querySelectorAll('input[name=task]:checked');
+        if (btn.value === 'remove'){
+            var names = [];
+            for (var i = 0; i < ticked.length; i++) if (ticked[i].hasAttribute('data-inrepo')) names.push(ticked[i].getAttribute('data-name'));
+            if (!names.length){ window.alert('None of the ticked runs is in the repository.'); ev.preventDefault(); return; }
+            if (!window.confirm('Remove these runs from the repository? The estimates stop using them.\n\n- ' + names.join('\n- '))) ev.preventDefault();
+            return;
+        }
+        if (btn.value !== 'upload') return;
         if (form.querySelectorAll('input[name=task][data-restarted]:checked').length === 0) return;
         if (!window.confirm('A ticked run was restarted. Only the steps that ran again are sent, and their times may not be ' +
                             'entirely correct if the node, the patches or the settings changed between the runs. Send it anyway?')){

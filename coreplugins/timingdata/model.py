@@ -62,6 +62,7 @@ SAME_QUALITY = 10.0     # weight of a run with the same quality setting
 SAME_MACHINE = 2.0      # weight of a run on the same kind of machine (CPUs, memory within 10 %)
 SHARED_PENALTY = 0.5    # weight of a run that shared the machine with another run for more than a fifth of its time
 RESTARTED_WEIGHT = 1.0 / 3   # weight of a restarted run: a step may have skipped work it found done
+PATCH_FADE = 0.85      # per patch number a run is behind the newest run: older patches may do a step differently
 
 
 def _level(v):
@@ -87,6 +88,12 @@ def _same_machine(h1, h2):
         return h1.get('cpus') == h2.get('cpus') and abs(h1['memory_mb'] - h2['memory_mb']) <= 0.1 * h2['memory_mb']
     except Exception:
         return False
+
+
+def max_patch(r):
+    """The highest [PATCHn] a run's console showed (0: none seen, an older node)."""
+    p = (r.get('software') or {}).get('patches') or []
+    return max(p) if p else 0
 
 
 def _shared(r):
@@ -181,6 +188,7 @@ def predict(task, records, exps=None):
     t = _fill(dict(task, options=opts), records)
     exps = exps or exponents(records)
     qfs = quality_factors(records)
+    newest = max(max_patch(r) for r in records)
     out = {}
     for step, (kind, qopt, qf, prior) in STEPS.items():
         size = _size(kind, t['photos'], t.get('megapixels'), t.get('area_ha'))
@@ -220,9 +228,23 @@ def predict(task, records, exps=None):
                 w *= SHARED_PENALTY
             if (r.get('times') or {}).get('restarted'):
                 w *= RESTARTED_WEIGHT
+            w *= PATCH_FADE ** (newest - max_patch(r))
             num += w * math.log(est)
             den += w
             n += 1
         if den > 0:
             out[step] = {'seconds': math.exp(num / den), 'runs': n}
     return out
+
+
+def coverage(rec, records, current_steps):
+    """Share (%) of a full current run's time - of the same size, quality and options - that the steps in a record cover:
+    a run with all current steps covers 100 %, a restart from the orthophoto a few %, an old run without a step that came
+    later loses that step's share. current_steps: the step keys a run with these options has now. None if unknown."""
+    p = predict(features_of_record(rec), records)
+    have = [k for k in current_steps if k in p]
+    den = sum(p[k]['seconds'] for k in have)
+    if not den:
+        return None
+    num = sum(p[k]['seconds'] for k in have if k in (rec.get('steps') or {}))
+    return 100.0 * num / den
